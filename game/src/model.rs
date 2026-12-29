@@ -10,9 +10,9 @@ use std::{
 };
 
 #[derive(Clone, Copy)]
-struct Local {
-    t: Vec3,
-    r: Quat,
+pub struct Local {
+    pub t: Vec3,
+    pub r: Quat,
 }
 
 /// A fighter's motions, sampled from the packed file: see the builder's `motions.rs`.
@@ -56,6 +56,12 @@ impl Clips {
         Ok(Self { data, list })
     }
 
+    /// How far above its first place a clip lifts the body, in metres.
+    pub fn rise(&self, name: &str) -> f32 {
+        let body = self.list.get(name).and_then(|c| c.1.iter().find(|c| c.node == 0 && !c.rotation));
+        body.map_or(0., |c| (0..c.count).map(|i| self.key(c, i).t.y).fold(0., f32::max) - self.key(c, 0).t.y)
+    }
+
     pub fn last(&self, name: &str) -> Option<f32> {
         self.list.get(name).map(|c| f32::from(c.0))
     }
@@ -96,13 +102,14 @@ impl Clips {
 /// A clip, the frame, and whose clips they are.
 pub type Pose<'a> = (&'a Clips, &'a str, f32);
 
-struct Part {
+pub struct Part {
     mesh: u32,
+    /// 0 is white, then the pictures of the file.
     material: u32,
-    points: Vec<Vertex>,
-    joints: Vec<usize>,
+    pub points: Vec<Vertex>,
+    pub joints: Vec<usize>,
     /// Shown only while the fighter uses a weapon, or only while it does not. A door is shown only while it is shut.
-    weapon: Option<bool>,
+    pub weapon: Option<bool>,
     /// Has the legs, unlike a sword at rest.
     feet: bool,
     drive: Option<Drive>,
@@ -112,6 +119,14 @@ struct Part {
     rest: Vec<Vertex>,
 }
 impl Part {
+    /// Whether one of its faces is seen from the front.
+    pub fn faces(&self, t: [u32; 3], eye: Vec3) -> bool {
+        let [a, b, c] = t.map(|i| Vec3::from(self.points[i as usize].pos));
+        (b - a).cross(c - a).dot(eye - a) > 0.
+    }
+    pub fn picture(&self) -> Option<usize> {
+        self.material.checked_sub(1).map(|i| i as usize)
+    }
     fn alive(&self) -> bool {
         self.drive.is_some() || self.change.is_some()
     }
@@ -196,8 +211,8 @@ impl Change {
 }
 
 /// The same picture with its colours moved on by some places.
-fn blink(image: &image::RgbaImage, places: u32) -> Vec<u8> {
-    let mut out = image.as_raw().clone();
+fn blink(image: &image::RgbaImage, places: u32) -> image::RgbaImage {
+    let mut out = image.clone();
     let colors: BTreeSet<[u8; 4]> = out.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).copied().collect();
     let colors: Vec<_> = colors.into_iter().collect();
     for p in out.as_chunks_mut::<4>().0 {
@@ -211,20 +226,35 @@ fn blink(image: &image::RgbaImage, places: u32) -> Vec<u8> {
 /// Textures are enlarged, or a smooth filter would blur them from near.
 const FINE: u32 = 4;
 
-pub struct Model {
-    pub file: String,
-    rest: Vec<Local>,
+/// The joints of a fighter and how they hang together.
+#[derive(Default)]
+pub struct Bones {
+    pub rest: Vec<Local>,
+    pub names: Vec<String>,
     /// Every node after its parent.
-    order: Vec<(usize, Option<usize>)>,
-    skin: Vec<(usize, Mat4)>,
+    pub order: Vec<(usize, Option<usize>)>,
+    /// The nodes that carry the body, and from the body to each.
+    pub skin: Vec<(usize, Mat4)>,
     /// The nodes that turn to look at something.
     chest: Option<usize>,
     neck: Option<usize>,
-    materials: Vec<u32>,
-    parts: Vec<Part>,
+}
+
+/// What is in a file, before the engine has any of it.
+pub struct Shape {
+    pub bones: Bones,
+    pub parts: Vec<Part>,
     /// Pictures whose colours blink: the material, the picture and the places its colours have moved.
     blinking: Vec<(u32, image::RgbaImage, u32)>,
     scale: f32,
+}
+
+pub struct Model {
+    pub file: String,
+    /// The number of its first material.
+    base: u32,
+    materials: Vec<u32>,
+    shape: Shape,
     /// Of an arena: each mesh's faces, and those shown last.
     faces: Vec<(Vec<u32>, Vec<u32>)>,
     /// How far below the floor its clips put the soles.
@@ -233,7 +263,7 @@ pub struct Model {
 
 impl Drop for Model {
     fn drop(&mut self) {
-        for p in &self.parts {
+        for p in &self.shape.parts {
             scene::mesh(p.mesh, 0, Surface::Scenery, false, &[], &[]);
         }
         for &id in &self.materials {
@@ -249,48 +279,30 @@ fn visit(node: &Node, parent: Option<usize>, out: &mut Vec<(usize, Option<usize>
     }
 }
 
-impl Model {
-    /// `scale` is for arenas, which the disc keeps in a smaller unit than the fighters, and `level` the height of their
-    /// floor in metres. A fighter ignores them.
-    /// `surface`: how it is lit.
-    pub fn load(file: &str, slot: u32, scale: f32, level: f32, surface: Surface) -> Result<Self> {
-        Self::parse(&crate::read(file)?, file, slot, scale, level, surface).with_context(|| file.to_owned())
-    }
+/// The faces of a part.
+pub type Faces = Vec<u32>;
 
-    fn parse(bytes: &[u8], file: &str, slot: u32, scale: f32, level: f32, surface: Surface) -> Result<Self> {
+impl Shape {
+    /// With its pictures, and the faces of every part. `scale` is for arenas, which the disc keeps in a smaller unit than
+    /// the fighters, and `level` the height of their floor in metres. A fighter ignores them.
+    pub fn parse(
+        bytes: &[u8],
+        file: &str,
+        scale: f32,
+        level: f32,
+    ) -> Result<(Self, Vec<image::RgbaImage>, Vec<Faces>)> {
         let glb = gltf::Gltf::from_slice(bytes)?;
         let blob = glb.blob.as_deref().context("missing GLB buffer")?;
         let buffer = |b: gltf::Buffer| (b.index() == 0).then_some(blob);
-        let mut model = Self {
-            file: file.to_owned(),
-            rest: vec![],
-            order: vec![],
-            skin: vec![],
-            chest: None,
-            neck: None,
-            materials: vec![],
-            parts: vec![],
-            blinking: vec![],
-            scale,
-            faces: vec![],
-            sole: None,
-        };
-        let scenery = surface == Surface::Scenery;
-        // Each model has a range of 128 meshes and materials.
-        let base = slot * 128;
-        ensure!(glb.images().len() < 127, "too many textures");
-        ensure!(scene::material(base, [1, 1], Filter::Sharp, &[255; 4]), "white texture");
-        model.materials.push(base);
+        let mut model = Bones::default();
+        let mut blinking: Vec<(u32, image::RgbaImage, u32)> = vec![];
         let mut pictures = vec![];
         for im in glb.images() {
             let gltf::image::Source::View { view, .. } = im.source() else { bail!("external image") };
             let png = blob.get(view.offset()..).and_then(|b| b.get(..view.length())).context("texture range")?;
             let png = crate::png(png)?;
-            let id = base + 1 + im.index() as u32;
             // Smooth from afar, or fine patterns sparkle.
             let png = image::imageops::resize(&png, png.width() * FINE, png.height() * FINE, image::imageops::Nearest);
-            ensure!(scene::material(id, [png.width(), png.height()], Filter::Smooth, &png), "texture rejected");
-            model.materials.push(id);
             pictures.push(png);
         }
         if let Some(skin) = glb.skins().next() {
@@ -304,6 +316,7 @@ impl Model {
                 Some("neck") => model.neck = Some(node.index()),
                 _ => {}
             }
+            model.names.push(node.name().unwrap_or_default().to_owned());
             model.rest.push(Local { t: t.into(), r: Quat::from_array(r) });
         }
         for node in glb.scenes().next().context("no scene")?.nodes() {
@@ -317,6 +330,7 @@ impl Model {
         let arena = crate::roster::ARENAS.iter().position(|a| file.contains(a.file));
         let moves = arena.map_or(&[][..], |a| crate::roster::ARENAS[a].moves);
         let doors = arena.map_or(&[][..], |a| crate::show::SHOWS[a].doors);
+        let scenery = model.skin.is_empty();
         let mut meshes = vec![];
         for i in model.order.iter().map(|o| o.0).chain(sword).collect::<Vec<_>>() {
             let node = glb.nodes().nth(i).context("node")?;
@@ -365,7 +379,7 @@ impl Model {
                     name.is_some_and(|n| n.starts_with("foot"))
                 };
                 let feet = joints.iter().any(foot);
-                let material = model.materials[texture.map_or(0, |t| t + 1)];
+                let material = texture.map_or(0, |t| t as u32 + 1);
                 let joint = node.name().and_then(|n| n.rsplit_once('.')?.1.parse::<u8>().ok());
                 let weapon = if joint.is_some_and(|j| doors.contains(&j)) { Some(false) } else { weapon };
                 let how = moves.iter().filter(|m| joint.is_some_and(|j| (m.0..=m.1).contains(&j)));
@@ -376,58 +390,29 @@ impl Model {
                 if let (true, Some(i), Some(name)) = (scenery, texture, prim.material().name()) {
                     let how = Change::parse(name)?;
                     change = Some((how, pictures[i].height() / FINE));
-                    if matches!(how, Change::Blink(_)) && !model.blinking.iter().any(|b| b.0 == material) {
-                        model.blinking.push((material, pictures[i].clone(), 0));
+                    if matches!(how, Change::Blink(_)) && !blinking.iter().any(|b| b.0 == material) {
+                        blinking.push((material, pictures[i].clone(), 0));
                     }
                 }
                 let part = Part { mesh: 0, material, points, joints, weapon, feet, drive, change, rest: vec![] };
-                meshes.push((material, indices, part));
+                meshes.push((indices, part));
             }
         }
         if scenery {
             layer(&mut meshes);
         }
-        for (material, indices, mut part) in meshes {
-            part.mesh = base + model.parts.len() as u32;
-            ensure!(model.parts.len() < 128, "too many meshes");
-            if part.alive() {
-                part.rest.clone_from(&part.points);
-            }
-            let moves = !part.joints.is_empty() || part.alive();
-            ensure!(scene::mesh(part.mesh, material, surface, moves, &part.points, &indices), "mesh rejected");
-            model.parts.push(part);
-            if scenery {
-                model.faces.push((indices.clone(), indices));
-            }
+        ensure!(!meshes.is_empty(), "empty model");
+        let (faces, mut parts): (Vec<Faces>, Vec<Part>) = meshes.into_iter().unzip();
+        for part in parts.iter_mut().filter(|p| p.alive()) {
+            part.rest.clone_from(&part.points);
         }
-        ensure!(!model.parts.is_empty(), "empty model");
-        Ok(model)
+        Ok((Self { bones: model, parts, blinking, scale }, pictures, faces))
     }
 
-    /// `weapon`: it is in use, or the doors are open.
-    pub fn meshes(&self, weapon: bool) -> impl Iterator<Item = u32> + '_ {
-        self.parts.iter().filter(move |p| p.weapon.is_none_or(|w| w == weapon)).map(|p| p.mesh)
-    }
-
-    /// A wall seen from behind is not there, as on the original: the camera often stands outside.
-    pub fn face(&mut self, eye: Vec3) -> Result<()> {
-        for (p, (all, shown)) in self.parts.iter().zip(&mut self.faces) {
-            let front: Vec<u32> =
-                all.as_chunks::<3>().0.iter().filter(|t| faces(p, **t, eye)).flatten().copied().collect();
-            let moves = p.alive();
-            if front != *shown {
-                scene::mesh(p.mesh, p.material, Surface::Scenery, moves, &p.points, &front);
-                *shown = front;
-            } else if moves && !front.is_empty() {
-                ensure!(scene::mesh_move(p.mesh, &p.points), "cannot move {}", self.file);
-            }
-        }
-        Ok(())
-    }
-
-    /// What moves and changes in an arena, as of a tick. `face` then shows it.
-    pub fn play(&mut self, tick: u32) -> Result<()> {
-        for (p, faces) in self.parts.iter_mut().zip(&mut self.faces).filter(|(p, _)| p.alive()) {
+    /// What moves and changes in an arena, as of a tick. The materials that have another picture now.
+    pub fn play(&mut self, tick: u32) -> Vec<(u32, image::RgbaImage)> {
+        let mut changed = vec![];
+        for p in self.parts.iter_mut().filter(|p| p.alive()) {
             let at = p.drive.as_ref().map_or(Mat4::IDENTITY, |d| d.at(tick, self.scale));
             let (mut down, mut light) = (0., 1.);
             if let Some((change, rows)) = p.change {
@@ -438,13 +423,10 @@ impl Model {
                     Change::Blink(_) => {
                         for (id, picture, places) in self.blinking.iter_mut().filter(|b| b.0 == p.material) {
                             if *places != state {
-                                let size = [picture.width(), picture.height()];
-                                ensure!(scene::material(*id, size, Filter::Smooth, &blink(picture, state)), "texture");
+                                changed.push((*id, blink(picture, state)));
                                 *places = state;
                             }
                         }
-                        // A mesh keeps the picture it was made with.
-                        faces.1.clear();
                     }
                 }
             }
@@ -455,12 +437,78 @@ impl Model {
                 v.color = [r * light, g * light, b * light, a];
             }
         }
+        changed
+    }
+}
+
+impl Model {
+    /// See [`Shape::parse`]. `surface`: how it is lit.
+    pub fn load(file: &str, slot: u32, scale: f32, level: f32, surface: Surface) -> Result<Self> {
+        Self::upload(&crate::read(file)?, file, slot, scale, level, surface).with_context(|| file.to_owned())
+    }
+
+    fn upload(bytes: &[u8], file: &str, slot: u32, scale: f32, level: f32, surface: Surface) -> Result<Self> {
+        let (shape, pictures, faces) = Shape::parse(bytes, file, scale, level)?;
+        // Each model has a range of 128 meshes and materials.
+        let base = slot * 128;
+        ensure!(pictures.len() < 127, "too many textures");
+        ensure!(shape.parts.len() < 128, "too many meshes");
+        let mut model = Self { file: file.to_owned(), base, materials: vec![base], shape, faces: vec![], sole: None };
+        ensure!(scene::material(base, [1, 1], Filter::Sharp, &[255; 4]), "white texture");
+        for (id, png) in (base + 1..).zip(&pictures) {
+            ensure!(scene::material(id, [png.width(), png.height()], Filter::Smooth, png), "texture rejected");
+            model.materials.push(id);
+        }
+        for ((id, part), faces) in (base..).zip(&mut model.shape.parts).zip(faces) {
+            part.mesh = id;
+            let moves = !part.joints.is_empty() || part.alive();
+            ensure!(scene::mesh(id, base + part.material, surface, moves, &part.points, &faces), "mesh rejected");
+            if surface == Surface::Scenery {
+                model.faces.push((faces.clone(), faces));
+            }
+        }
+        Ok(model)
+    }
+
+    /// `weapon`: it is in use, or the doors are open.
+    pub fn meshes(&self, weapon: bool) -> impl Iterator<Item = u32> + '_ {
+        self.shape.parts.iter().filter(move |p| p.weapon.is_none_or(|w| w == weapon)).map(|p| p.mesh)
+    }
+
+    /// A wall seen from behind is not there, as on the original: the camera often stands outside.
+    pub fn face(&mut self, eye: Vec3) -> Result<()> {
+        for (p, (all, shown)) in self.shape.parts.iter().zip(&mut self.faces) {
+            let front: Vec<u32> =
+                all.as_chunks::<3>().0.iter().filter(|t| p.faces(**t, eye)).flatten().copied().collect();
+            let moves = p.alive();
+            if front != *shown {
+                scene::mesh(p.mesh, self.base + p.material, Surface::Scenery, moves, &p.points, &front);
+                *shown = front;
+            } else if moves && !front.is_empty() {
+                ensure!(scene::mesh_move(p.mesh, &p.points), "cannot move {}", self.file);
+            }
+        }
         Ok(())
     }
 
-    /// Joint matrices of a pose, reached from another one by `mix`. The body stays above the origin: the simulation
+    /// What moves and changes in an arena, as of a tick. `face` then shows it.
+    pub fn play(&mut self, tick: u32) -> Result<()> {
+        for (id, picture) in self.shape.play(tick) {
+            let size = [picture.width(), picture.height()];
+            ensure!(scene::material(self.base + id, size, Filter::Smooth, &picture), "texture");
+            // A mesh keeps the picture it was made with.
+            for (_, faces) in self.shape.parts.iter().zip(&mut self.faces).filter(|(p, _)| p.material == id) {
+                faces.1.clear();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Bones {
+    /// Where the joints of the skin are in a pose, reached from another one by `mix`. The body stays above the origin: the simulation
     /// moves the fighter, so the clip must not. `look`: how far the chest and the head turn to the left, and the head up.
-    fn joints(&self, pose: Pose, from: Option<(Pose, f32)>, look: [f32; 3]) -> Result<Vec<Mat4>> {
+    pub fn frames(&self, pose: Pose, from: Option<(Pose, f32)>, look: [f32; 3]) -> Result<Vec<Mat4>> {
         let sample = |(clips, name, frame): Pose| {
             let mut local = self.rest.clone();
             clips.sample(name, frame, &mut local).map(|()| local)
@@ -493,48 +541,47 @@ impl Model {
             world[i] = Mat4::from_quat(turn) * world[i];
             world[i].w_axis = at;
         }
-        Ok(self.skin.iter().map(|(i, bind)| world[*i] * *bind).collect())
+        Ok(self.skin.iter().map(|(i, _)| world[*i]).collect())
+    }
+}
+
+impl Shape {
+    /// What moves the points of the parts in a pose. See [`Bones::frames`].
+    pub fn joints(&self, pose: Pose, from: Option<(Pose, f32)>, look: [f32; 3]) -> Result<Vec<Mat4>> {
+        let bones = &self.bones;
+        Ok(bones.frames(pose, from, look)?.into_iter().zip(&bones.skin).map(|(m, (_, bind))| m * *bind).collect())
     }
 
-    fn posed(&self, place: Mat4, pose: Pose, from: Option<(Pose, f32)>, look: [f32; 3]) -> Result<Vec<Vec<Vertex>>> {
-        let joints: Vec<Mat4> = self.joints(pose, from, look)?.into_iter().map(|m| place * m).collect();
-        let part = |p: &Part| {
-            let vertex = |(v, &j): (&Vertex, &usize)| {
-                let [x, y, z, _] = v.normal;
-                Vertex {
-                    pos: joints[j].transform_point3(v.pos.into()).into(),
-                    normal: joints[j].transform_vector3(Vec3::new(x, y, z)).extend(0.).into(),
-                    ..*v
-                }
-            };
-            p.points.iter().zip(&p.joints).map(vertex).collect()
-        };
-        Ok(self.parts.iter().map(part).collect())
+    /// How far a body reaches below the floor, `joints` being where its skin is. Without what is only in a hand.
+    pub fn depth(&self, joints: &[Mat4]) -> f32 {
+        let body = self.parts.iter().filter(|p| p.weapon.is_none() || p.feet && p.weapon == Some(false));
+        let low = |(v, &j): (&Vertex, &usize)| -joints[j].transform_point3(v.pos.into()).y;
+        body.flat_map(|p| p.points.iter().zip(&p.joints).map(low)).fold(0., f32::max)
     }
+}
 
-    /// How far a body reaches below the floor.
-    fn depth(&self, posed: &[Vec<Vertex>]) -> f32 {
-        let body =
-            self.parts.iter().zip(posed).filter(|(p, _)| p.weapon.is_none() || p.feet && p.weapon == Some(false));
-        body.flat_map(|(_, points)| points).map(|v| -v.pos[1]).fold(0., f32::max)
-    }
-
+impl Model {
     /// The clips keep the ankles at the floor, not the soles. `pose` is how the fighter stands.
     pub fn stand(&mut self, pose: Pose) -> Result<()> {
-        self.sole = Some(self.depth(&self.posed(Mat4::IDENTITY, pose, None, [0.; 3])?));
+        self.sole = Some(self.shape.depth(&self.shape.joints(pose, None, [0.; 3])?));
         Ok(())
     }
 
     pub fn pose(&self, place: Mat4, pose: Pose, from: Option<(Pose, f32)>, look: [f32; 3]) -> Result<()> {
-        let mut posed = self.posed(place, pose, from, look)?;
+        let joints: Vec<Mat4> = self.shape.joints(pose, from, look)?.into_iter().map(|m| place * m).collect();
         // One who leaves can go below the floor of the fight.
         let floor = place.w_axis.y.min(0.);
-        let up = lift(self.depth(&posed) + floor, self.sole.unwrap_or_default());
-        for (p, points) in self.parts.iter().zip(&mut posed) {
-            for v in points.iter_mut() {
-                v.pos[1] = (v.pos[1] + up).max(floor + ABOVE);
-            }
-            ensure!(scene::mesh_move(p.mesh, points), "cannot pose {}", self.file);
+        let up = lift(self.shape.depth(&joints) + floor, self.sole.unwrap_or_default());
+        for p in &self.shape.parts {
+            let vertex = |(v, &j): (&Vertex, &usize)| {
+                let [x, y, z, _] = v.normal;
+                let mut pos = joints[j].transform_point3(v.pos.into());
+                pos.y = (pos.y + up).max(floor + ABOVE);
+                let normal = joints[j].transform_vector3(Vec3::new(x, y, z)).extend(0.).into();
+                Vertex { pos: pos.into(), normal, ..*v }
+            };
+            let points: Vec<_> = p.points.iter().zip(&p.joints).map(vertex).collect();
+            ensure!(scene::mesh_move(p.mesh, &points), "cannot pose {}", self.file);
         }
         Ok(())
     }
@@ -549,14 +596,9 @@ pub fn lift(depth: f32, sole: f32) -> f32 {
     depth.min(sole) + (depth - sole - 0.25).max(0.)
 }
 
-fn faces(p: &Part, t: [u32; 3], eye: Vec3) -> bool {
-    let [a, b, c] = t.map(|i| Vec3::from(p.points[i as usize].pos));
-    (b - a).cross(c - a).dot(eye - a) > 0.
-}
-
 /// The original paints one face over another in the same plane: a small one over a large one, else the first in the
 /// file. Here the upper one needs some height, or the two flicker.
-fn layer(meshes: &mut [(u32, Vec<u32>, Part)]) {
+fn layer(meshes: &mut [(Faces, Part)]) {
     const HEIGHT: f32 = 0.002;
     struct Tri {
         mesh: usize,
@@ -566,7 +608,7 @@ fn layer(meshes: &mut [(u32, Vec<u32>, Part)]) {
         area: f32,
     }
     let mut all = vec![];
-    for (mesh, (_, indices, part)) in meshes.iter().enumerate() {
+    for (mesh, (indices, part)) in meshes.iter().enumerate() {
         for ids in indices.as_chunks::<3>().0 {
             let at = ids.map(|i| Vec3::from(part.points[i as usize].pos));
             let cross = (at[1] - at[0]).cross(at[2] - at[0]);
@@ -594,7 +636,7 @@ fn layer(meshes: &mut [(u32, Vec<u32>, Part)]) {
     }
     for (t, layer) in all.iter().zip(layers).filter(|(_, layer)| *layer > 0) {
         for (id, at) in t.ids.iter().zip(t.at) {
-            meshes[t.mesh].2.points[*id as usize].pos = (at + t.normal * HEIGHT * f32::from(layer)).into();
+            meshes[t.mesh].1.points[*id as usize].pos = (at + t.normal * HEIGHT * f32::from(layer)).into();
         }
     }
 }

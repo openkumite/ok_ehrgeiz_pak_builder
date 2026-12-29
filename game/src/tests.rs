@@ -3,7 +3,7 @@ use super::*;
 use crate::{fight::*, kit::Kit, online, roster};
 use glam::{Vec2, Vec3, Vec4};
 use kumite_sdk::button::*;
-use std::rc::Rc;
+use std::sync::Arc;
 
 const FLOOR: Ground = Ground { yaw: 180., ..roster::plain([-4., -4., 4., 4.]) };
 const CLOUD: usize = 10;
@@ -11,7 +11,7 @@ const CLOUD: usize = 10;
 /// Motions: 1 idle, 2 the first strides and 22 and 23 the ones that repeat, 3 ducking down, 4 held, 5 jump, 6 rise,
 /// 7 hurt, 8 guarded, 9 fall, 10 high strike and its follow-up 11, 12 low strike, 13 thrower, 14 thrown, 15 charge and
 /// 17 its shot, 16 reaching for a throw, 18 taking hold, 19 middle strike, 20 a half turn, 21 stop.
-fn kit() -> Rc<Kit> {
+fn kit() -> Arc<Kit> {
     let mut actions = vec![0u16; roster::ACTION_COUNT];
     actions[roster::IDLE] = 1;
     actions[roster::STANCE] = 1;
@@ -66,7 +66,7 @@ fn kit() -> Rc<Kit> {
     add(21, 20, "0 0 0", stand(20, "8 145"), "");
     add(22, 14, "0 0 0", stand(14, "8 145"), "");
     add(23, 14, "0 0 0", stand(14, "8 145"), "");
-    Rc::new(Kit::parse(&text).unwrap())
+    Arc::new(Kit::parse(&text).unwrap())
 }
 
 fn fight(mode: Mode, count: usize, skill: &[Option<u32>]) -> Fight {
@@ -254,7 +254,7 @@ fn an_online_pad_keeps_every_command() {
 }
 
 /// Random pads: the state stays sane, and two computers with the same pads see the same fight.
-fn fuzz(fighters: &[(usize, Rc<Kit>)], mode: Mode, seed: u32, ticks: usize) -> usize {
+fn fuzz(fighters: &[(usize, Arc<Kit>)], mode: Mode, seed: u32, ticks: usize) -> usize {
     let skill: Vec<_> =
         (0..fighters.len()).map(|i| (seed as usize + i).is_multiple_of(3).then_some(seed % 11)).collect();
     let start = || [(); 2].map(|()| Fight::new(mode, fighters, &skill, FLOOR, 1998));
@@ -306,7 +306,7 @@ fn fuzz(fighters: &[(usize, Rc<Kit>)], mode: Mode, seed: u32, ticks: usize) -> u
 fn random_pads_break_nothing() {
     let kit = kit();
     for (seed, (mode, count)) in [(Mode::Versus, 2), (Mode::Teams, 4), (Mode::Free, 3)].into_iter().enumerate() {
-        let hits = fuzz(&vec![(CLOUD, Rc::clone(&kit)); count], mode, seed as u32 + 1, 20_000);
+        let hits = fuzz(&vec![(CLOUD, Arc::clone(&kit)); count], mode, seed as u32 + 1, 20_000);
         assert!(hits > 20, "{mode:?}: {hits}");
     }
 }
@@ -318,10 +318,10 @@ fn a_broken_move_file_is_an_error() {
     }
 }
 
-fn disc() -> Vec<(usize, Rc<Kit>)> {
+fn disc() -> Vec<(usize, Arc<Kit>)> {
     let Some(dir) = std::env::var_os("EHRGEIZ_MOVES") else { return vec![] };
     let read = |i: usize| std::fs::read_to_string(std::path::Path::new(&dir).join(format!("{i:02}.txt"))).unwrap();
-    (0..roster::FIGHTERS.len()).map(|i| (i, Rc::new(Kit::parse(&read(i)).unwrap()))).collect()
+    (0..roster::FIGHTERS.len()).map(|i| (i, Arc::new(Kit::parse(&read(i)).unwrap()))).collect()
 }
 
 #[test]
@@ -329,7 +329,7 @@ fn every_fighter_of_the_disc_can_fight() {
     let all = disc();
     for (id, kit) in &all {
         for (pad, name) in [(1, "high"), (2, "low")] {
-            let mut f = Fight::new(Mode::Versus, &[(*id, Rc::clone(kit)), all[CLOUD].clone()], &[], FLOOR, 1998);
+            let mut f = Fight::new(Mode::Versus, &[(*id, Arc::clone(kit)), all[CLOUD].clone()], &[], FLOOR, 1998);
             while f.phase != Phase::Fight {
                 f.tick(&[]);
             }
@@ -341,7 +341,7 @@ fn every_fighter_of_the_disc_can_fight() {
         }
         // A beast is low, but no strike or shot may pass over it.
         for (pad, gap) in [(1, 0.8), (4, 2.5)] {
-            let mut f = Fight::new(Mode::Versus, &[all[CLOUD + 1].clone(), (*id, Rc::clone(kit))], &[], FLOOR, 1998);
+            let mut f = Fight::new(Mode::Versus, &[all[CLOUD + 1].clone(), (*id, Arc::clone(kit))], &[], FLOOR, 1998);
             while f.phase != Phase::Fight {
                 f.tick(&[]);
             }
@@ -362,7 +362,7 @@ fn random_pads_break_nothing_with_the_moves_of_the_disc() {
     let all = disc();
     std::thread::scope(|scope| {
         for part in 0..if all.is_empty() { 0 } else { 6 } {
-            // An Rc stays on its thread.
+            // A pak stays on its thread.
             scope.spawn(move || {
                 let all = disc();
                 for seed in (part..36).step_by(6) {
@@ -506,7 +506,7 @@ fn a_runner_never_runs_on_the_spot() {
     let field = Ground { yaw: 180., ..roster::plain([-60., -60., 60., 60.]) };
     for (id, kit) in disc().into_iter().chain([(CLOUD, kit())]) {
         for (from, to, ticks) in (0..64).flat_map(|k| [6, 40, 70].map(|t| (k / 8, k % 8, t))) {
-            let mut f = Fight::new(Mode::Versus, &vec![(id, Rc::clone(&kit)); 2], &[], field, 1);
+            let mut f = Fight::new(Mode::Versus, &vec![(id, Arc::clone(&kit)); 2], &[], field, 1);
             wait(&mut f, 300, &[]);
             (f.players[0].pos, f.players[1].pos) = (Vec2::ZERO, Vec2::splat(50.));
             wait(&mut f, ticks, &[WAYS[from]]);
@@ -544,7 +544,7 @@ fn a_held_special_waits_and_always_comes_out() {
     let fighters = disc().into_iter().filter(|(id, _)| roster::ORDER.contains(id));
     for (id, kit) in fighters.chain([(CLOUD, kit())]) {
         for hold in [3, 30, 60, 85, 130] {
-            let mut f = Fight::new(Mode::Versus, &vec![(id, Rc::clone(&kit)); 2], &[], FLOOR, 1);
+            let mut f = Fight::new(Mode::Versus, &vec![(id, Arc::clone(&kit)); 2], &[], FLOOR, 1);
             wait(&mut f, 300, &[]);
             let charge = f.players[0].kit.actions[roster::CHARGE];
             let mut after = charge;

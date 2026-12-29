@@ -8,8 +8,11 @@ use glam::{Vec2, Vec3, Vec3Swizzles};
 use kumite_sdk::button::*;
 use std::{
     f32::consts::{FRAC_PI_2, TAU},
-    rc::Rc,
+    sync::Arc,
 };
+
+mod guest;
+pub use guest::{Guest, Look};
 
 pub const HEALTH: i32 = 184;
 pub const GAUGE: f32 = 100.;
@@ -105,9 +108,9 @@ pub enum Phase {
 #[derive(Clone)]
 pub struct Player {
     pub id: usize,
-    pub kit: Rc<Kit>,
+    pub kit: Arc<Kit>,
     /// The thrower and its moves, whose motions a thrown fighter follows.
-    pub lent: Option<(usize, Rc<Kit>)>,
+    pub lent: Option<(usize, Arc<Kit>)>,
     pub team: usize,
     pub pos: Vec2,
     /// Of the clips without the floor.
@@ -170,7 +173,7 @@ impl Player {
     pub fn charging(&self) -> u16 {
         if self.plays(&[roster::CHARGE]) { self.charge } else { 0 }
     }
-    fn new(id: usize, kit: Rc<Kit>, team: usize) -> Self {
+    fn new(id: usize, kit: Arc<Kit>, team: usize) -> Self {
         let motion = kit.actions[roster::IDLE];
         Self {
             id,
@@ -345,7 +348,7 @@ impl Player {
     }
 
     fn advance(&mut self) {
-        let kit = Rc::clone(self.lent.as_ref().map_or(&self.kit, |l| &l.1));
+        let kit = Arc::clone(self.lent.as_ref().map_or(&self.kit, |l| &l.1));
         let m = &kit.moves[&self.motion];
         self.age = self.age.saturating_add(1);
         self.pos += self.push;
@@ -464,7 +467,7 @@ impl Player {
     fn act(&mut self, pad: u16, right: Vec2, foe: Option<Vec2>) -> Option<i32> {
         self.listen(pad, right);
         self.advance();
-        let kit = Rc::clone(self.lent.as_ref().map_or(&self.kit, |l| &l.1));
+        let kit = Arc::clone(self.lent.as_ref().map_or(&self.kit, |l| &l.1));
         let m = &kit.moves[&self.motion];
         let over = self.frame >= m.frames;
         match self.state {
@@ -623,7 +626,7 @@ impl Player {
 
     /// Standing, ducking, creeping and running.
     fn walk(&mut self, foe: Option<Vec2>, over: bool) {
-        let kit = Rc::clone(&self.kit);
+        let kit = Arc::clone(&self.kit);
         let m = &kit.moves[&self.motion];
         let [down, held, up] = roster::GUARD;
         let guard = self.held & GUARD != 0;
@@ -709,6 +712,7 @@ impl Player {
     }
 }
 
+#[derive(Clone)]
 pub struct Shot {
     pub owner: usize,
     pub pos: Vec2,
@@ -750,6 +754,7 @@ impl Default for Rules {
     }
 }
 
+#[derive(Clone)]
 pub struct Fight {
     pub rules: Rules,
     pub mode: Mode,
@@ -801,10 +806,10 @@ impl Ground {
 
 impl Fight {
     /// `seed`: another one lets the computer fight differently. `skill`: per fighter, how well the computer plays it, 0 to 10; none for a person.
-    pub fn new(mode: Mode, fighters: &[(usize, Rc<Kit>)], skill: &[Option<u32>], ground: Ground, seed: u32) -> Self {
+    pub fn new(mode: Mode, fighters: &[(usize, Arc<Kit>)], skill: &[Option<u32>], ground: Ground, seed: u32) -> Self {
         let team = |i: usize| if mode == Mode::Teams { i / 2 } else { i };
         let players = fighters.iter().enumerate();
-        let players: Vec<_> = players.map(|(i, (id, kit))| Player::new(*id, Rc::clone(kit), team(i))).collect();
+        let players: Vec<_> = players.map(|(i, (id, kit))| Player::new(*id, Arc::clone(kit), team(i))).collect();
         let cpus = (0..players.len())
             .map(|i| skill.get(i).copied().flatten().map(|skill| Cpu::new(seed.wrapping_add(7919 * i as u32), skill)));
         let mut fight = Self {
@@ -840,7 +845,7 @@ impl Fight {
                 Mode::Free => Vec2::from_angle(TAU * (0.5 + i as f32 / count as f32) + 0.4) * 1.7,
             };
             let place = right * place.x + right.perp() * place.y;
-            *p = Player::new(p.id, Rc::clone(&p.kit), p.team);
+            *p = Player::new(p.id, Arc::clone(&p.kit), p.team);
             (p.pos, p.facing) = (mid + place, -place.normalize_or(Vec2::X));
             p.hp = self.rules.hp[i % 4];
         }
@@ -1077,7 +1082,7 @@ impl Fight {
     /// The throw for the side it comes from.
     fn hurl(&mut self, i: usize, j: usize) {
         let side = side(&self.players[j], self.players[i].pos);
-        let kit = Rc::clone(&self.players[i].kit);
+        let kit = Arc::clone(&self.players[i].kit);
         let Some(id) = kit.throw(roster::THROWS[side]).or_else(|| kit.throw(roster::THROW)) else {
             self.players[i].free();
             return self.players[j].free();
@@ -1213,17 +1218,10 @@ impl Fight {
             _ if counter => hit.blow[8],
             _ => hit.blow[7],
         };
-        let strength = if blocked {
-            786.
-        } else if falls {
-            1638.
-        } else {
-            983.
-        };
-        let speed = (2. * power as f32 * strength / WEIGHT[b.id]).sqrt() / 1000. * f32::from(percent) / 30.;
+        let speed = push(power, blocked, falls, WEIGHT[b.id], percent);
         let away = (b.pos - from).normalize_or(-b.facing);
         b.start(if blocked { State::Block } else { State::Hurt }, motion);
-        b.push = away * speed.min(0.12);
+        b.push = away * speed;
         if blocked {
             events.extend([Event::Block, Event::Sound(roster::GUARDED)]);
         } else {
@@ -1255,17 +1253,23 @@ impl Fight {
                 p.team != team && p.open() && p.pos.distance(s.pos) < SKIN + p.girth() && low < 0.8 && high > 0.7
             };
             if let Some(j) = self.players.iter().position(meets) {
-                let mut blow = [0; 17];
-                (blow[4], blow[7], blow[9]) = (14, 45, 45);
-                // No guard stops it.
-                let hit = Hit { level: 3, damage: s.power, sound: 6, round: 0, blow, reach: vec![] };
-                self.deal(j, &hit, s.pos - s.way, Vec3::new(s.pos.x, 1.1, s.pos.y), events);
+                self.deal(j, &guest::shock(s.power), s.pos - s.way, Vec3::new(s.pos.x, 1.1, s.pos.y), events);
                 return false;
             }
             s.age < 90 && self.ground.hold(s.pos).distance(s.pos) < 0.01
         });
         self.shots = shots;
     }
+}
+
+/// How fast a blow moves whom it meets, in metres a tick.
+fn push(power: i32, blocked: bool, falls: bool, weight: f32, percent: u8) -> f32 {
+    let strength = match () {
+        _ if blocked => 786.,
+        _ if falls => 1638.,
+        _ => 983.,
+    };
+    ((2. * power as f32 * strength / weight).sqrt() / 1000. * f32::from(percent) / 30.).min(0.12)
 }
 
 /// From which side of a fighter something comes: ahead, right, behind, left.
@@ -1286,6 +1290,7 @@ fn side(p: &Player, from: Vec2) -> usize {
 }
 
 /// Holds each choice for some ticks. Its own numbers, so that a match replays the same.
+#[derive(Clone)]
 struct Cpu {
     seed: u32,
     skill: u32,

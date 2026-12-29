@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use ok_converter_common::io::DiscFile;
 use ok_ehrgeiz_converter::{Wanted, pack};
-use ok_pak_common::builder::{Game, Input, InputKind, Job, NOTE, Out, Pak, PakBuilder, Part, Sources};
+use ok_pak_common::builder::{Game, Input, InputKind, Job, NOTE, Out, Pak, PakBuilder, Part, Sources, Vfs};
 use std::collections::BTreeSet;
 
 mod motions;
@@ -63,34 +63,42 @@ impl PakBuilder for Ehrgeiz {
         if wanted && !data.whole_sectors() {
             (job.log)(&format!("{NOTE}This image keeps no music. Building without it."));
         }
-        let list = files(wanted && data.whole_sectors());
         // The converter writes from several threads; Pak::take then adds the files in a fixed order.
         let made = job.folder(game);
-        let moves = moves::read(data)?;
-        let clip = |fighter: usize, name: &str| {
-            moves[fighter].has(name) || (0..ARENAS.len()).any(|arena| roster::win(fighter, arena) == name)
-        };
-        let ctx = job.ctx(&made);
-        pack(&ctx, data, &Wanted { clip: &clip, file: &|path| list.contains(path) })?;
-        (job.log)("Packing the motions");
-        for (i, fighter) in moves.iter().enumerate() {
-            for costume in 0..FIGHTERS[i].costumes {
-                job.go()?;
-                let file = roster::model(i, costume);
-                let (model, motions, tracks) =
-                    motions::split(&ctx.out.read(&file)?, costume == 0).with_context(|| file.clone())?;
-                ctx.out.write(&file, &model)?;
-                if costume == 0 {
-                    ctx.out.write(&roster::motions(i), &motions)?;
-                    ctx.out.write(&roster::moves(i), fighter.text(&tracks)?.as_bytes())?;
-                }
-            }
-        }
-        for path in &list {
-            ensure!(ctx.out.exists(path), "the disc has no {path}");
-        }
+        convert(data, job, &made, &|path| wanted || !path.starts_with("music/"))?;
         let pak = Pak::new(&GAME, LOGIC, job, out)?;
         pak.take(&made)?;
         pak.finish()
     }
+}
+
+/// Everything of the disc the game reads, into `made`. Another pak that has these fighters may do without what it does
+/// not want. An image without whole sectors has no music. `made` reads back what it has: the models come with their
+/// motions first.
+pub fn convert(data: &dyn DiscFile, job: &Job, made: &dyn Vfs, wanted: &dyn Fn(&str) -> bool) -> Result<()> {
+    let list: BTreeSet<_> = files(data.whole_sectors()).into_iter().filter(|path| wanted(path)).collect();
+    let moves = moves::read(data)?;
+    let clip = |fighter: usize, name: &str| {
+        moves[fighter].has(name) || (0..ARENAS.len()).any(|arena| roster::win(fighter, arena) == name)
+    };
+    let ctx = job.ctx(made);
+    pack(&ctx, data, &Wanted { clip: &clip, file: &|path| list.contains(path) })?;
+    (job.log)("Packing the motions");
+    for (i, fighter) in moves.iter().enumerate() {
+        for costume in (0..FIGHTERS[i].costumes).filter(|c| list.contains(&roster::model(i, *c))) {
+            job.go()?;
+            let file = roster::model(i, costume);
+            let (model, motions, tracks) =
+                motions::split(&ctx.out.read(&file)?, costume == 0).with_context(|| file.clone())?;
+            ctx.out.write(&file, &model)?;
+            if costume == 0 {
+                ctx.out.write(&roster::motions(i), &motions)?;
+                ctx.out.write(&roster::moves(i), fighter.text(&tracks)?.as_bytes())?;
+            }
+        }
+    }
+    for path in &list {
+        ensure!(ctx.out.exists(path), "the disc has no {path}");
+    }
+    Ok(())
 }

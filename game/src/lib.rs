@@ -1,10 +1,12 @@
 //! Fights with the fighters, arenas and sounds of the player's own Ehrgeiz disc.
-mod fight;
-mod kit;
-mod model;
+// (its menus are for its own pak alone)
+#![cfg_attr(not(feature = "game"), allow(dead_code))]
+pub mod fight;
+pub mod kit;
+pub mod model;
 mod online;
 #[allow(dead_code)]
-mod roster;
+pub mod roster;
 mod show;
 mod ui;
 mod view;
@@ -16,7 +18,7 @@ use kit::Kit;
 use kumite_sdk::{self as sdk, Align, Draw, Game, Input, Key, MusicFile, Row, SoundFile};
 use online::Online;
 use roster::{ARENAS, FIGHTERS, Ground};
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, sync::Arc};
 use ui::{Canvas, Font, Sheet, Way};
 use view::Camera;
 
@@ -181,7 +183,7 @@ fn carry(hp: i32, left: i32, store: i32, vessels: i32) -> (i32, i32) {
 struct Ehrgeiz {
     view: view::View,
     sheet: Sheet,
-    kits: BTreeMap<usize, Rc<Kit>>,
+    kits: BTreeMap<usize, Arc<Kit>>,
     page: Page,
     /// The panel of the first page, and the small game on it.
     panel: usize,
@@ -258,13 +260,13 @@ impl Ehrgeiz {
         })
     }
 
-    fn kit(&mut self, id: usize) -> Result<Rc<Kit>> {
+    fn kit(&mut self, id: usize) -> Result<Arc<Kit>> {
         if let Some(kit) = self.kits.get(&id) {
-            return Ok(Rc::clone(kit));
+            return Ok(Arc::clone(kit));
         }
         let file = roster::moves(id);
-        let kit = Rc::new(Kit::parse(std::str::from_utf8(&read(&file)?)?).with_context(|| file)?);
-        self.kits.insert(id, Rc::clone(&kit));
+        let kit = Arc::new(Kit::parse(std::str::from_utf8(&read(&file)?)?).with_context(|| file)?);
+        self.kits.insert(id, Arc::clone(&kit));
         Ok(kit)
     }
     /// A fight of the picked fighters.
@@ -1083,12 +1085,12 @@ impl Ehrgeiz {
 }
 
 /// How a shot looks: its color, metres across, and how many lights trail behind.
-struct Shot {
-    color: [u8; 3],
-    wide: f32,
-    tail: usize,
+pub struct Shot {
+    pub color: [u8; 3],
+    pub wide: f32,
+    pub tail: usize,
 }
-fn shot(id: usize) -> Shot {
+pub fn shot(id: usize) -> Shot {
     let (color, wide, tail) = match id {
         // A rocket and its smoke, then the line of a gun.
         1 => ([255, 190, 120], 0.7, 10),
@@ -1128,6 +1130,7 @@ impl Game for App {
         }
     }
 }
+#[cfg(feature = "game")]
 sdk::game!(App);
 
 #[cfg(test)]
