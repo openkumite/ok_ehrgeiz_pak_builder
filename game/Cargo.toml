@@ -1,6 +1,6 @@
 [package]
 name = "ehrgeiz_pak"
-description = "Local fights for the Ehrgeiz OpenKumite pak"
+description = "Fights for the Ehrgeiz OpenKumite pak"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,9 +12,9 @@ doctest = false
 
 [dependencies]
 anyhow.workspace = true
-glam = { version = "=0.34.3", features = ["libm", "scalar-math"] }
+glam.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_materials_unlit"] }
+gltf.workspace = true
 kumite_sdk = { git = "https://github.com/openkumite/openkumite", branch = "main" }
 
 [lints]

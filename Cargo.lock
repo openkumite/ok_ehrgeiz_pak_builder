@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "ehrgeiz_pak"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -753,7 +753,7 @@ dependencies = [
 [[package]]
 name = "ok_ehrgeiz_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_ehrgeiz_converter?branch=main#1925f29c675143a7b35021d5fcae9e1eb2319da3"
+source = "git+https://github.com/openkumite/ok_ehrgeiz_converter?branch=main#9a9baadfac34b5a7147d7f866ad96dca60423b6c"
 dependencies = [
  "anyhow",
  "ok_converter_common",
@@ -764,9 +764,11 @@ dependencies = [
 
 [[package]]
 name = "ok_ehrgeiz_pak_builder"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
+ "glam",
+ "gltf",
  "kumite_pak",
  "ok_converter_common",
  "ok_ehrgeiz_converter",

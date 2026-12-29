@@ -28,7 +28,7 @@ fn one_disc_and_a_playable_module() {
     let [disc] = game.inputs else { panic!("one input") };
     assert_eq!((game.id, disc.id, disc.required, disc.kind), ("ehrgeiz", "ehrgeiz", true, InputKind::Image));
     assert_eq!(game.version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(game.data, 1);
+    assert_eq!(game.data, 3);
     assert_eq!(disc.optional.iter().map(|p| p.id).collect::<Vec<_>>(), ["music"]);
     let wasm = Ehrgeiz.logic();
     assert!(wasm.starts_with(b"\0asm"));
@@ -73,10 +73,13 @@ fn verify(file: &Path, music: bool) -> Result<()> {
             "glb" => b"glTF",
             "png" => b"\x89PNG",
             "wav" => b"RIFF",
+            // A fighter's action table begins its moves, and a clip's name its motions.
+            "txt" => b"a ",
+            "bin" => b"",
             _ => b"fLaC",
         };
         let file = format!("assets/{path}");
-        assert_eq!(pak.read_part(&file, 0, 4)?, magic, "{file}");
+        assert!(pak.read_part(&file, 0, 4)?.starts_with(magic), "{file}");
         expected.push(file);
     }
     expected.sort();
@@ -118,8 +121,8 @@ fn openkumite_can_draw_the_game() -> Result<()> {
         Ok(bytes)
     };
     let title = render("30", "0")?;
-    let battle = render("560", "1,0,1,0,1,0,1,0")?;
-    let pause = render("620", "1,0,1,0,1,0,1,0,0,256")?;
+    let battle = render("900", "0,1,0,1,0,1,0,0")?;
+    let pause = render("960", "0,1,0,1,0,1,0,0,0,0,0,0,0,0,256,0")?;
     assert!(title != battle && battle != pause);
     Ok(())
 }

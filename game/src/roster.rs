@@ -1,151 +1,372 @@
 //! Which of the disc's motions and files the game uses. The builder includes this file to keep only those.
-//! The motions were picked by measuring the converted clips: the disc's own move tables are not decoded.
 
-pub struct Strike {
-    pub clip: &'static str,
-    /// The frame of the clip at which the limb is fully extended.
-    pub hit: u16,
-    /// How far the limb extends from the hips, and how far the clip moves the body, in metres.
-    pub reach: f32,
-    pub travel: f32,
-}
+#[path = "sounds.rs"]
+mod sounds;
+pub use sounds::{CUE, SOUNDS};
 
 pub struct Fighter {
     pub name: &'static str,
     /// The converter's file name without the costume.
     pub file: &'static str,
     pub costumes: usize,
-    pub moves: &'static Moves,
-    /// High, kick, low, special.
-    pub strikes: [Strike; 4],
-    pub win: Option<&'static str>,
+    /// The picture of its full name in the selection.
+    pub title: u8,
+    /// The clips of its two victory poses: which one it shows depends on the arena.
+    pub win: [&'static str; 2],
+    /// The frame a special lets something fly, unless the motion says a later one, and its metres a tick.
+    pub shot: (u16, f32),
+    /// The part of the model that shows the weapon in use, and those it takes the place of.
+    pub drawn: (&'static str, &'static [&'static str]),
+}
+/// The sword in the hand, and it on the back with an empty hand.
+const SWORD: (&str, &[&str]) = ("part4", &["part3"]);
+
+const BEAST: &str = "Move 002";
+/// In the first arena all of them hold up the prize.
+const PRIZE: &str = "Shared 916";
+/// The clip of a victory there.
+pub fn win(fighter: usize, arena: usize) -> &'static str {
+    let own = FIGHTERS[fighter].win;
+    match arena {
+        0 if own[0] != BEAST => PRIZE,
+        5 | 7 | 8 | 10 => own[1],
+        _ => own[0],
+    }
 }
 
-/// The clips a fighter has besides the strikes.
-pub struct Moves {
-    pub idle: &'static str,
-    pub forward: &'static str,
-    pub back: &'static str,
-    pub left: &'static str,
-    pub right: &'static str,
-    pub guard: &'static str,
-    pub jump: &'static str,
-    pub hurt: &'static str,
-    pub gut: &'static str,
-    pub fall: &'static str,
-    pub rise: &'static str,
+const fn human(name: &'static str, title: u8, file: &'static str, win: [&'static str; 2]) -> Fighter {
+    Fighter { name, title, file, costumes: 2, win, shot: (0, 0.25), drawn: SWORD }
+}
+const fn beast(name: &'static str, title: u8, file: &'static str, costumes: usize) -> Fighter {
+    Fighter { name, title, file, costumes, win: [BEAST; 2], shot: (0, 0.25), drawn: SWORD }
 }
 
-const HUMAN: Moves = Moves {
-    idle: "Shared 006",
-    forward: "Shared 736",
-    back: "Shared 735",
-    left: "Shared 737",
-    right: "Shared 740",
-    guard: "Shared 012",
-    jump: "Shared 057",
-    hurt: "Shared 180",
-    gut: "Shared 183",
-    fall: "Shared 015",
-    rise: "Shared 002",
-};
-/// Three characters run on four legs, with a skeleton and a numbering of their own.
-const BEAST: Moves = Moves {
-    idle: "Move 020",
-    forward: "Move 047",
-    back: "Move 047",
-    left: "Move 047",
-    right: "Move 047",
-    guard: "Move 034",
-    jump: "Move 040",
-    hurt: "Move 054",
-    gut: "Move 053",
-    fall: "Move 049",
-    rise: "Move 006",
-};
-
-const fn hit(clip: &'static str, hit: u16, reach: f32, travel: f32) -> Strike {
-    Strike { clip, hit, reach, travel }
-}
-const fn human(name: &'static str, file: &'static str, win: Option<&'static str>, strikes: [Strike; 4]) -> Fighter {
-    Fighter { name, file, costumes: 2, moves: &HUMAN, strikes, win }
-}
-const fn beast(name: &'static str, file: &'static str, costumes: usize) -> Fighter {
-    let strikes = [
-        hit("Move 012", 20, 1.00, 0.41),
-        hit("Move 025", 16, 1.10, 0.43),
-        hit("Move 001", 26, 0.90, 1.63),
-        hit("Move 026", 19, 1.20, 1.03),
-    ];
-    Fighter { name, file, costumes, moves: &BEAST, strikes, win: Some("Move 002") }
-}
-
-#[rustfmt::skip]
 pub const FIGHTERS: [Fighter; 18] = [
-    beast("RIO", "00_rio", 2),
-    human("HAN DAEHAN", "01_han_daehan", Some("Extra 000"), [hit("Move 093", 10, 0.88, 0.18), hit("Move 019", 12, 1.04, 0.33), hit("Move 115", 15, 0.95, 0.69), hit("Move 002", 29, 1.11, 1.84)]),
-    human("GODHAND", "02_godhand", Some("Extra 000"), [hit("Move 098", 12, 0.87, 0.68), hit("Move 013", 14, 1.05, 0.20), hit("Move 106", 35, 1.10, 0.49), hit("Move 008", 26, 1.16, 1.84)]),
-    human("LEE SHUWEN", "03_lee_shuwen", Some("Extra 000"), [hit("Move 052", 12, 0.80, 0.30), hit("Move 119", 17, 0.79, 0.0), hit("Move 042", 17, 1.09, 1.11), hit("Move 039", 15, 1.02, 1.65)]),
-    human("DASHER INOBA", "04_dasher_inoba", Some("Extra 000"), [hit("Move 214", 17, 0.73, 0.03), hit("Move 038", 20, 1.13, 0.08), hit("Move 123", 19, 1.04, 0.64), hit("Move 238", 20, 1.14, 1.69)]),
-    beast("UNNAMED BEAST", "05_unnamed_beast", 1),
-    human("SASUKE", "06_sasuke", Some("Extra 000"), [hit("Move 111", 11, 0.80, 0.10), hit("Move 088", 17, 1.08, 0.67), hit("Move 080", 13, 1.10, 0.19), hit("Move 091", 27, 1.09, 2.13)]),
-    human("NASEEM", "07_naseem", Some("Extra 000"), [hit("Move 090", 10, 0.75, 0.43), hit("Move 077", 13, 1.11, 0.19), hit("Move 097", 19, 1.01, 0.24), hit("Move 058", 17, 0.83, 1.85)]),
-    human("YOKO", "08_yoko", Some("Extra 000"), [hit("Move 092", 10, 0.79, 0.18), hit("Move 123", 14, 1.07, 0.27), hit("Move 143", 29, 0.98, 0.78), hit("Move 155", 19, 1.02, 1.96)]),
-    human("JO", "09_jo", Some("Extra 000"), [hit("Move 117", 11, 0.66, 0.10), hit("Move 061", 17, 0.90, 0.37), hit("Move 093", 17, 1.06, 0.0), hit("Move 091", 32, 1.05, 1.38)]),
-    human("CLOUD STRIFE", "10_cloud_strife", None, [hit("Move 033", 10, 0.85, 0.18), hit("Move 027", 14, 1.02, 0.12), hit("Move 012", 18, 0.80, 0.86), hit("Move 054", 13, 0.84, 1.70)]),
-    human("TIFA LOCKHART", "11_tifa_lockhart", Some("Extra 000"), [hit("Move 050", 11, 0.71, 0.46), hit("Move 003", 15, 1.05, 0.07), hit("Move 052", 21, 0.93, 0.13), hit("Move 102", 19, 1.05, 1.40)]),
-    beast("DJANGO", "12_django", 2),
-    human("SEPHIROTH", "13_sephiroth", Some("Extra 000"), [hit("Move 028", 10, 0.94, 0.18), hit("Move 038", 15, 1.08, 0.12), hit("Move 087", 19, 0.80, 0.86), hit("Move 046", 11, 0.93, 1.70)]),
-    human("KOJI MASUDA", "14_koji_masuda", Some("Extra 000"), [hit("Move 001", 11, 0.85, 0.37), hit("Move 004", 15, 1.08, 0.37), hit("Move 151", 19, 0.98, 0.64), hit("Move 175", 27, 0.83, 1.85)]),
-    human("CLAIR ANDREWS", "15_clair_andrews", Some("Extra 000"), [hit("Move 015", 9, 0.80, 0.32), hit("Move 036", 16, 1.05, 0.34), hit("Move 034", 16, 1.04, 0.49), hit("Move 040", 13, 1.06, 0.78)]),
-    human("YUFFIE KISARAGI", "16_yuffie_kisaragi", Some("Extra 000"), [hit("Move 066", 12, 0.75, 0.10), hit("Move 171", 16, 1.07, 0.18), hit("Move 043", 13, 1.01, 0.19), hit("Move 050", 27, 1.02, 2.13)]),
-    human("VINCENT VALENTINE", "17_vincent_valentine", Some("Extra 000"), [hit("Move 017", 13, 0.90, 0.38), hit("Move 034", 14, 1.02, 0.20), hit("Move 080", 34, 1.03, 0.49), hit("Move 005", 26, 1.10, 1.84)]),
+    beast("RIO", 0, "00_rio", 2),
+    // A slow rocket.
+    Fighter { shot: (0, 0.055), ..human("HAN", 16, "01_han_daehan", ["Extra 000"; 2]) },
+    // The arm with the gun.
+    Fighter {
+        shot: (12, 1.2),
+        drawn: ("part5", &["part2"]),
+        ..human("GODHAND", 15, "02_godhand", ["Extra 001", "Extra 002"])
+    },
+    Fighter { drawn: ("part2", &["part1"]), ..human("LEE", 19, "03_lee_shuwen", ["Extra 003"; 2]) },
+    human("INOBA", 17, "04_dasher_inoba", ["Extra 002"; 2]),
+    beast("BEAST", 0, "05_unnamed_beast", 1),
+    Fighter { shot: (0, 0.7), ..human("SASUKE", 22, "06_sasuke", ["Extra 001", "Move 145"]) },
+    human("NASEEM", 21, "07_naseem", ["Extra 002"; 2]),
+    human("YOKO", 26, "08_yoko", ["Extra 000", "Extra 002"]),
+    // She becomes a beast.
+    Fighter { drawn: ("part4", &["part1", "part3"]), ..human("JO", 18, "09_jo", ["Extra 000"; 2]) },
+    human("CLOUD", 13, "10_cloud_strife", ["Move 043"; 2]),
+    human("TIFA", 24, "11_tifa_lockhart", ["Extra 000"; 2]),
+    beast("DJANGO", 14, "12_django", 2),
+    human("SEPHIROTH", 23, "13_sephiroth", ["Extra 000"; 2]),
+    human("KOJI", 20, "14_koji_masuda", ["Extra 000"; 2]),
+    // Blades out of the sleeves; the hands stay.
+    Fighter { drawn: ("part5", &[]), ..human("CLAIR", 12, "15_clair_andrews", ["Extra 000"; 2]) },
+    Fighter { shot: (0, 0.7), ..human("YUFFIE", 27, "16_yuffie_kisaragi", ["Extra 000"; 2]) },
+    Fighter { shot: (12, 1.2), ..human("VINCENT", 25, "17_vincent_valentine", ["Extra 000"; 2]) },
 ];
 
 pub struct Arena {
     pub name: &'static str,
+    /// The model without its ending, and its preview in the stage selection.
     pub file: &'static str,
+    pub preview: &'static str,
     pub music: &'static str,
-    /// The part of the floor without holes and buildings: least x and z, greatest x and z, in the model's units.
+    pub ground: Ground,
+    /// The sine of the camera's look down.
+    pub tilt: f32,
+    /// The arcade's own version, where it has other ledges.
+    pub arcade: Option<Ground>,
+    /// The height of that floor in metres.
+    pub level: f32,
+    /// What surrounds it: pictures side by side, and how often they go round.
+    pub sky: Option<(&'static [&'static str], u8)>,
+    /// All modes share the arcade's model.
+    pub one: bool,
+    /// The first and last joint of the model that moves so. One can move in several ways.
+    pub moves: &'static [(u8, u8, Motion)],
+}
+/// In the model's own unit, as measured on the original.
+#[derive(Clone, Copy)]
+pub enum Motion {
+    /// Links that pass by, one after the other, round and round in 256 ticks: the way around, and the middle of it.
+    Pass([f32; 3], [f32; 3]),
+    /// Turns about X, Y and Z, 4096 to a full one, a tick.
+    Turn([f32; 3]),
+    /// To and fro along Z, this far each way, in 120 ticks.
+    Sway(f32),
+}
+const fn arena(
+    name: &'static str,
+    file: &'static str,
+    preview: &'static str,
+    music: &'static str,
+    ground: Ground,
+) -> Arena {
+    Arena { name, file, preview, music, ground, arcade: None, tilt: 0.39, level: 0., sky: None, one: false, moves: &[] }
+}
+/// Where the middle of a fighter can go, in metres. Half a metre inside of the walls and edges.
+#[derive(Clone, Copy)]
+pub struct Ground {
+    /// Least x and z, greatest x and z.
     pub floor: [f32; 4],
+    /// How much of each corner a slanted wall takes: least x and z, greatest x, greatest z, both.
+    pub cuts: [f32; 4],
+    /// What stands or gapes inside. A side at 99 has no way out.
+    pub blocks: &'static [[f32; 4]],
+    /// Between the two fighters of a new round.
+    pub start: [f32; 2],
+    /// Where the camera looks, in degrees from +Z to +X. It never turns: the stages are open on its side.
+    pub yaw: f32,
 }
-const fn arena(name: &'static str, file: &'static str, music: &'static str, floor: [f32; 4]) -> Arena {
-    Arena { name, file, music, floor }
+const fn ground(floor: [f32; 4], cuts: [f32; 4], blocks: &'static [[f32; 4]]) -> Ground {
+    Ground { floor, cuts, blocks, start: [0.; 2], yaw: -135. }
 }
-/// The disc does not say which track belongs to which arena.
-pub const ARENAS: [Arena; 9] = [
-    arena("DOME", "arenas/arena_03.glb", "music/BGM003_0.flac", [-0.9, -0.9, 0.9, 0.9]),
-    arena("TRAIN", "arenas/arena_04.glb", "music/BGM003_1.flac", [-1.1, -0.4, 1.1, 0.4]),
-    arena("SHELTER", "arenas/arena_05.glb", "music/BGM003_2.flac", [-0.85, -0.45, 0.85, 0.28]),
-    arena("COLISEUM", "arenas/arena_07.glb", "music/BGM003_3.flac", [-0.8, -0.72, 0.55, 0.18]),
-    arena("ROOF", "arenas/arena_09.glb", "music/BGM003_4.flac", [-0.9, 0.22, 0.85, 0.92]),
-    arena("UNDERGROUND", "arenas/arena_10.glb", "music/BGM003_5.flac", [-0.78, -0.78, 0.78, 0.78]),
-    arena("HONG KONG", "arenas/arena_14.glb", "music/BGM003_6.flac", [-1.4, -1.4, 0.35, -0.15]),
-    arena("ELEVATOR", "arenas/arena_15.glb", "music/BGM003_7.flac", [-0.85, -0.78, 0.9, 0.92]),
-    arena("DIG", "arenas/arena_16.glb", "music/BGM004_0.flac", [-1.25, 0.12, 0.9, 0.92]),
+impl Ground {
+    const fn seen(mut self, start: [f32; 2], yaw: f32) -> Self {
+        (self.start, self.yaw) = (start, yaw);
+        self
+    }
+}
+pub const fn plain(floor: [f32; 4]) -> Ground {
+    ground(floor, [0.; 4], &[])
+}
+/// In the order of the stage selection, with the tracks one hears there.
+pub const ARENAS: [Arena; 11] = [
+    Arena {
+        tilt: 0.325,
+        sky: Some((&["images/fight_047_01-00.png"], 24)),
+        ..arena(
+            "DOME",
+            "arenas/arena_03",
+            "fight_518_01-00",
+            "music/BGM004_4.flac",
+            ground([-3.8, -3.8, 3.8, 3.8], [0.7; 4], &[]).seen([0., 0.], 180.),
+        )
+    },
+    Arena {
+        tilt: 0.341,
+        sky: Some((&["images/fight_049_01-00.png", "images/fight_049_01-01.png"], 6)),
+        ..arena(
+            "ROOF",
+            "arenas/arena_09",
+            "fight_518_09-00",
+            "music/BGM004_3.flac",
+            ground([-3.72, -3.72, 3.72, 3.72], [0.; 4], &[[-99., -99., -0.89, -0.93], [-99., -99., 0.75, -2.02]])
+                .seen([0.68, 0.68], -135.),
+        )
+    },
+    Arena {
+        level: 0.348,
+        moves: &[(5, 5, Motion::Turn([-15., 0., 0.]))],
+        arcade: Some(plain([0.42, -5.99, 7.49, -2.]).seen([4.12, -3.98], -152.2)),
+        ..arena(
+            "AIRSHIP",
+            "arenas/arena_17",
+            "fight_518_04-00",
+            "music/BGM003_1.flac",
+            plain([0.42, -5.99, 7.49, 0.]).seen([4.12, -3.98], -152.2),
+        )
+    },
+    Arena {
+        arcade: Some(ground([-5.7, -5.7, 1.35, 1.35], [0.; 4], &[[-99., -99., -5., -4.7]]).seen([-3.12, -2.42], -135.)),
+        ..arena(
+            "HONG KONG",
+            "arenas/arena_14",
+            "fight_518_05-00",
+            "music/BGM004_0.flac",
+            plain([-5.7, -5.7, 1.35, 1.35]).seen([-3.12, -2.42], -135.),
+        )
+    },
+    Arena {
+        tilt: 0.407,
+        moves: &[
+            (3, 8, Motion::Pass([8.19, 0., 0.], [-1.9, 0., 0.])),
+            (9, 11, Motion::Turn([0., 0., 100.])),
+            (2, 2, Motion::Sway(0.03)),
+            (11, 11, Motion::Sway(0.03)),
+        ],
+        ..arena(
+            "TRAIN",
+            "arenas/arena_04",
+            "fight_518_07-00",
+            "music/BGM004_2.flac",
+            plain([-4.27, -1.68, 4.4, 1.54]).seen([0., 0.], -140.),
+        )
+    },
+    Arena {
+        tilt: 0.374,
+        sky: Some((&["images/fight_048_01-00.png", "images/fight_048_01-01.png"], 6)),
+        arcade: Some(ground([-2.97, -3.05, 2.3, 2.2], [0., 0., 0., 0.3], &[])),
+        ..arena(
+            "COLOSSEUM",
+            "arenas/arena_07",
+            "fight_518_06-00",
+            "music/BGM003_3.flac",
+            ground([-2.97, -3.05, 3.69, 2.2], [0., 0., 0., 0.3], &[]),
+        )
+    },
+    Arena {
+        tilt: 0.558,
+        arcade: Some(plain([-3.65, -0.3, 3.65, 3.65]).seen([0., 1.7], -135.)),
+        ..arena(
+            "DIG SITE",
+            "arenas/arena_16",
+            "fight_518_08-00",
+            "music/BGM003_0.flac",
+            plain([-3.65, -3.52, 3.65, 3.65]),
+        )
+    },
+    Arena {
+        level: 1.675,
+        arcade: Some(ground([-3.66, -5., 3.66, 3.66], [0.; 4], &[[-0.55, -0.5, 99., 99.]])),
+        ..arena("SHELTER", "arenas/arena_12", "fight_518_11-00", "music/BGM003_5.flac", plain([-3.66, -5., 3.66, 3.66]))
+    },
+    Arena {
+        tilt: 0.469,
+        one: true,
+        moves: &[(11, 17, Motion::Pass([0., 2.389, -4.778], [0., -0.1, 0.2]))],
+        ..arena(
+            "ELEVATOR",
+            "arenas/arena_15",
+            "fight_518_02-00",
+            "music/BGM003_4.flac",
+            plain([-3.44, -3.07, 3.44, 3.6]),
+        )
+    },
+    Arena {
+        tilt: 0.308,
+        sky: Some((&["images/fight_050_01-00.png", "images/fight_050_01-01.png"], 6)),
+        ..arena(
+            "UNDERGROUND",
+            "arenas/arena_10",
+            "fight_518_10-00",
+            "music/BGM002_4.flac",
+            ground([-4.4, -4.4, 4.4, 4.4], [2.6; 4], &[]).seen([0., 0.], 180.),
+        )
+    },
+    Arena {
+        tilt: 0.308,
+        arcade: Some(ground([-3.66, -3.66, 3.66, 3.66], [2.4, 0., 0., 0.], &[[0.9, 0.85, 99., 99.]])),
+        ..arena(
+            "COMPUTER",
+            "arenas/arena_05",
+            "fight_518_00-00",
+            "music/BGM003_2.flac",
+            ground([-3.66, -3.66, 3.66, 3.66], [2.4, 0., 0., 0.], &[]),
+        )
+    },
 ];
-pub const MENU_MUSIC: &str = "music/BGM005_0.flac";
+/// The arcade has arenas of its own; all other modes share the second ones.
+pub fn arena_file(arena: usize, arcade: bool) -> String {
+    let Arena { file, one, .. } = ARENAS[arena];
+    format!("{file}{}.glb", if arcade || one { "" } else { "b" })
+}
+pub const MENU_MUSIC: &str = "music/BGM005_4.flac";
 
-/// Chosen by their length and spectrum, not by the game's own cue table.
-pub const HITS: [&str; 3] =
-    ["sfx/fight_01/00_060_5513.wav", "sfx/fight_01/00_062_5513.wav", "sfx/fight_01/00_066_5513.wav"];
-pub const HEAVY: &str = "sfx/fight_01/02_060_5513.wav";
-pub const BLOCK: &str = "sfx/fight_01/02_062_5513.wav";
-pub const SELECT: &str = "sfx/fight_01/03_072_7796.wav";
+/// The order of the character selection, then those one has to win on the original.
+pub const ORDER: [usize; 16] = [2, 3, 4, 6, 7, 8, 9, 10, 11, 13, 1, 14, 15, 12, 17, 16];
 
-/// The two halves of the title.
-pub const LOGO: [&str; 2] = ["images/fight_115_00-00.png", "images/fight_115_01-00.png"];
+/// The pictures of the menus, the display and the effects, by the disc's own numbers.
+pub fn pictures() -> impl Iterator<Item = String> {
+    let sheets: [(&str, std::ops::Range<usize>); 13] = [
+        ("title_154_01-", 0..58),
+        ("title_171_01-", 0..90),
+        ("fight_053_01-", 76..124),
+        ("fight_500_01-", 0..20),
+        ("fight_501_01-", 0..4),
+        ("fight_503_01-", 0..57),
+        ("fight_519_01-", 0..4),
+        ("title_340_01-", 0..2),
+        ("title_347_01-", 0..2),
+        ("title_408_01-", 0..11),
+        ("title_475_01-", 0..5),
+        ("fight_052_01-", 13..25),
+        ("fight_052_01-", 31..40),
+    ];
+    let sheets = sheets.into_iter().flat_map(|(name, range)| range.map(move |i| format!("{name}{i:02}")));
+    let previews = ARENAS.iter().map(|a| a.preview.to_owned()).chain(["fight_518_03-00".to_owned()]);
+    sheets
+        .chain(previews)
+        .chain(ORDER.iter().map(|i| format!("portrait_{i:02}")))
+        .map(|name| format!("images/{name}.png"))
+}
+
+/// Contact sounds: guarded, then by a strike's strength from 2 on.
+pub const GUARDED: u16 = CUE + 3;
+pub const CONTACT: [u16; 6] = [CUE + 4, CUE + 5, CUE + 6, CUE + 7, CUE + 8, CUE + 9];
+/// A body meets the floor.
+pub const THUMP: u16 = 0x94;
+/// A round is announced, then the bell.
+pub const ANNOUNCE: u16 = 0xbc;
+pub const BELL: u16 = 0xbe;
+/// The menu's own.
+pub const SELECT: u16 = 0x86;
+pub const MOVE: u16 = 1;
+pub const CONFIRM: u16 = 2;
+pub const CANCEL: u16 = 3;
+/// The first menu has its own.
+pub const PANEL_MOVE: u16 = 0x2001;
+pub const PANEL_CONFIRM: u16 = 0x2002;
+/// The number of the link a run follows when the stick is let go. The disc has no such one.
+pub const STOP: u16 = 0xff;
 
 pub fn model(fighter: usize, costume: usize) -> String {
     format!("models/fighters/{}_{}.glb", FIGHTERS[fighter].file, costume + 1)
 }
 
-impl Fighter {
-    pub fn clips(&self) -> impl Iterator<Item = &'static str> {
-        let m = self.moves;
-        [m.idle, m.forward, m.back, m.left, m.right, m.guard, m.jump, m.hurt, m.gut, m.fall, m.rise]
-            .into_iter()
-            .chain(self.strikes.iter().map(|s| s.clip).collect::<Vec<_>>())
-            .chain(self.win)
-    }
+/// Entries of a fighter's action table, and the ones the game starts. The motions they lead to come along.
+pub const ACTION_COUNT: usize = 528;
+pub const ACTIONS: &[std::ops::Range<usize>] = &[
+    IDLE..7,
+    0xe..0xf,
+    JUMP..0x37,
+    0x3a..0x4c,
+    RISE..0x68,
+    RUN..0xb5,
+    0xbd..0xc1,
+    0xe2..0xfd,
+    0x118..0x134,
+    CHARGE..0x145,
+    0x15e..0x161,
+    0x16d..0x175,
+    THROW..0x1c7,
+];
+/// Far from everybody, then the stance close to an opponent.
+pub const IDLE: usize = 0;
+pub const STANCE: usize = 0x31;
+/// Ducking: down, held and up again.
+pub const GUARD: [usize; 3] = [0x33, 0xe, 2];
+/// Jumping in place, then with a direction.
+pub const JUMP: usize = 0x2d;
+/// Turns on the spot; the same while guarding.
+pub const TURN: std::ops::Range<usize> = 0x3c..0x40;
+pub const GUARD_TURN: std::ops::Range<usize> = 0x40..0x44;
+pub const RISE: usize = 0x61;
+/// The first strides, for eight ways from ahead and to the left on, then the two that repeat.
+pub const RUN: usize = 0x93;
+pub const STRIDE: usize = 0x9b;
+/// Steps while guarding: the first ones and the ones that repeat.
+pub const CREEP: usize = 0xa1;
+/// Strikes in the air, in place and with a direction.
+pub const AIR: usize = 0xbf;
+/// The charge of a special, what follows it, and what a full one becomes.
+pub const CHARGE: usize = 0x140;
+/// Reaching for a throw.
+pub const GRAB: usize = 0x160;
+/// Three each for a victim seen from ahead, its right, behind and its left.
+pub const THROW: usize = 0x1bb;
+pub const THROWS: [usize; 4] = [0x1c5, THROW + 3, THROW + 6, THROW];
+/// Kinds of reaction to a hit.
+pub const REACTIONS: usize = 60;
+/// A fighter's moves and motions, as the builder writes them.
+pub fn moves(fighter: usize) -> String {
+    format!("moves/{fighter:02}.txt")
+}
+pub fn motions(fighter: usize) -> String {
+    format!("moves/{fighter:02}.bin")
 }
