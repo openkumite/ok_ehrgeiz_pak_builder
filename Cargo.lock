@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "ehrgeiz_pak"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "glam",
@@ -765,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "ok_ehrgeiz_pak_builder"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "glam",
