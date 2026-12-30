@@ -155,24 +155,25 @@ impl Data {
         }
         use Joint::*;
         let kind = |n: &(usize, Mat4)| {
+            // (the L of the rigs is the right hand's side)
             Some(match bones.names[n.0].as_str() {
                 "pelvis" => Hips,
                 "chest" => Chest,
                 "neck" => Head,
-                "arm.L" => ArmL,
-                "forearm.L" => ElbowL,
-                "hand.L" => HandL,
-                "arm.R" => ArmR,
-                "forearm.R" => ElbowR,
-                "hand.R" => HandR,
-                "thigh.L" => ThighL,
-                "shin.L" => KneeL,
-                "thigh.R" => ThighR,
-                "shin.R" => KneeR,
-                "foot.L" if !beast => FootL,
-                "foot.R" if !beast => FootR,
-                "toe.L" => FootL,
-                "toe.R" => FootR,
+                "arm.L" => ArmR,
+                "forearm.L" => ElbowR,
+                "hand.L" => HandR,
+                "arm.R" => ArmL,
+                "forearm.R" => ElbowL,
+                "hand.R" => HandL,
+                "thigh.L" => ThighR,
+                "shin.L" => KneeR,
+                "thigh.R" => ThighL,
+                "shin.R" => KneeL,
+                "foot.L" if !beast => FootR,
+                "foot.R" if !beast => FootL,
+                "toe.L" => FootR,
+                "toe.R" => FootL,
                 _ => return None,
             })
         };
@@ -786,7 +787,7 @@ mod tests {
             let bone = |j| rig.bind[slot(j)].w_axis.truncate();
             let [hips, head, foot] = [Joint::Hips, Joint::Head, Joint::FootL].map(bone);
             assert!(head.y - hips.y > 0.25 && foot.y - hips.y < -0.5, "{who}: head {head}, hips {hips}, foot {foot}");
-            assert!(bone(Joint::HandR).x > 0.05 && bone(Joint::HandL).x < -0.05, "{who}: hands");
+            assert!(bone(Joint::HandL).x > 0.05 && bone(Joint::HandR).x < -0.05, "{who}: hands");
             // As they stand it is the rest pose again, only bent.
             place(&mut g, 2.4);
             (0..40).for_each(|_| step(&mut g, [Pad::default(); 2]));
