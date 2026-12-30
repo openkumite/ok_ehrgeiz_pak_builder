@@ -273,7 +273,7 @@ pub const ORDER: [usize; 16] = [2, 3, 4, 6, 7, 8, 9, 10, 11, 13, 1, 14, 15, 12, 
 
 /// The pictures of the menus, the display and the effects, by the disc's own numbers.
 pub fn pictures() -> impl Iterator<Item = String> {
-    let sheets: [(&str, std::ops::Range<usize>); 13] = [
+    let sheets: [(&str, std::ops::Range<usize>); 15] = [
         ("title_154_01-", 0..58),
         ("title_171_01-", 0..90),
         ("fight_053_01-", 76..124),
@@ -285,8 +285,10 @@ pub fn pictures() -> impl Iterator<Item = String> {
         ("title_347_01-", 0..2),
         ("title_408_01-", 0..11),
         ("title_475_01-", 0..5),
-        ("fight_052_01-", 13..25),
-        ("fight_052_01-", 31..40),
+        ("fight_052_01-", 1..2),
+        ("fight_052_01-", 11..25),
+        ("fight_052_01-", 31..41),
+        ("fight_052_01-", 57..61),
     ];
     let sheets = sheets.into_iter().flat_map(|(name, range)| range.map(move |i| format!("{name}{i:02}")));
     let previews = ARENAS.iter().map(|a| a.preview.to_owned()).chain(["fight_518_03-00".to_owned()]);
